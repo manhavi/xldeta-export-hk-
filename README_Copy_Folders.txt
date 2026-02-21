@@ -26,6 +26,7 @@ What is in the Excel files (what we search for):
 
 First run:
   First time it will scan all drives to build an index. That can take a long time. Result is saved in FolderIndex.dat. Next runs use this file.
+  Agar "Not found" bahut zyada aaye aur index me kam names dikhe (e.g. "index now has 1 unique names"), to Run_Copy_Folders.bat pe Right-click -> Run as administrator se chalaye. Phir FolderIndex.dat delete karke dubara run kare taaki puri drive dubara scan ho.
 
 To rescan (e.g. after adding a new drive):
   Delete FolderIndex.dat in this folder, then run Run_Copy_Folders.bat again.

@@ -1,7 +1,8 @@
 # CopyFoldersFromExcel.ps1
 # Reads folder names from OV.xlsx and Round Shap.xlsx (Column A), finds on all drives, copies to HK HUB\OV 1 and HK HUB\Round shap 1.
 # Uses only Windows built-in: PowerShell + Robocopy. No extra install.
-# Compatible with Windows 7, 8, 10, 11 (PowerShell 2.0+). v1.1
+# Compatible with Windows 7, 8, 10, 11 (PowerShell 2.0+). v1.2
+$ScriptVersion = "1.2"
 
 $ErrorActionPreference = "Continue"
 $ScriptRoot = $PSScriptRoot
@@ -123,22 +124,49 @@ function Read-FolderNamesFromExcel {
 function Build-FolderIndex {
     param([string]$SavePath)
     $index = @{}
-    $allDrives = [System.IO.DriveInfo]::GetDrives()
-    foreach ($d in $allDrives) {
-        if (-not $d.IsReady) { continue }
-        $root = $d.Root.FullName
-        if (-not $root -match '^[A-Z]:\\$') { continue }
-        Write-Log "Scanning drive $root (entire drive for folder names)..."
+    # Get drive letters using .Name (e.g. "C:\") - most reliable on all Windows
+    $driveList = @()
+    try {
+        foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
+            if (-not $d.IsReady) { continue }
+            $name = $d.Name
+            if ($name -and $name -match '^[A-Za-z]:\\?$') {
+                $root = $name.TrimEnd('\') + '\'
+                $driveList += [pscustomobject]@{ Root = $root; Label = $root.TrimEnd('\') }
+            }
+        }
+    } catch {}
+    if ($driveList.Count -eq 0) {
         try {
-            $dirs = Get-ChildItem -Path $root -Recurse -Directory -ErrorAction SilentlyContinue
+            Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Root } | ForEach-Object {
+                $r = $_.Root.TrimEnd('\') + '\'
+                $driveList += [pscustomobject]@{ Root = $r; Label = $_.Root.TrimEnd('\') }
+            }
+        } catch {}
+    }
+    $driveList = $driveList | Sort-Object -Property Root -Unique
+    if ($driveList.Count -eq 0) { Write-Log "WARNING: No drives found to scan."; return $index }
+    $driveLetters = ($driveList | ForEach-Object { $_.Label }) -join ", "
+    Write-Log "Will scan these drives: $driveLetters (Run as Administrator if index me kam names aaye)."
+    foreach ($dr in $driveList) {
+        $root = $dr.Root
+        $label = $dr.Label
+        if (-not $label) { $label = $root.TrimEnd('\') }
+        Write-Log "Scanning drive $label (entire drive for folder names)..."
+        $countBefore = $index.Count
+        try {
+            $dirs = @(Get-ChildItem -LiteralPath $root -Recurse -Directory -ErrorAction SilentlyContinue)
             foreach ($dir in $dirs) {
                 $name = $dir.Name
                 if (-not $index.ContainsKey($name)) { $index[$name] = [System.Collections.ArrayList]@() }
                 [void]$index[$name].Add($dir.FullName)
             }
-        } catch { Write-Log "Drive $root error: $_" }
+            Write-Log "  -> $label done: $($dirs.Count) folders, index total: $($index.Count) names."
+        } catch {
+            Write-Log "  -> $label error: $_"
+        }
     }
-    Write-Log "Scanned all ready drives on this computer."
+    Write-Log "Scanned all drives. Total unique folder names in index: $($index.Count)"
     try {
         $dir = [System.IO.Path]::GetDirectoryName($SavePath)
         if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
@@ -257,7 +285,7 @@ function Invoke-Verification {
 if (-not (Test-Path $LogFolder)) { New-Item -ItemType Directory -Path $LogFolder -Force | Out-Null }
 
 try {
-Write-Log "Start. Base folder: $BaseFolder"
+Write-Log "Script v$ScriptVersion - Start. Base folder: $BaseFolder"
 
 $ovNames = Read-FolderNamesFromExcel -ExcelPath $OVExcel -Label "OV"
 $roundNames = Read-FolderNamesFromExcel -ExcelPath $RoundShapeExcel -Label "Round Shap"
@@ -270,8 +298,22 @@ if (Test-Path $IndexFile) {
     if ($FolderIndex.Count -eq 0) { $FolderIndex = $null }
 }
 if (-not $FolderIndex -or $FolderIndex.Count -eq 0) {
-    Write-Log "Building folder index (full scan). This may take a while."
+    Write-Log "Building folder index (full scan). This may take a while (Run as Administrator agar bahut kam folders mile)."
     $FolderIndex = Build-FolderIndex -SavePath $IndexFile
+}
+if ($FolderIndex -and $FolderIndex.Count -lt 100 -and $totalFolders -gt 0) {
+    $warnFile = Join-Path $LogFolder "INDEX_LOW_READ_ME.txt"
+    $warnMsg = @"
+Folder index me bahut kam names hai ($($FolderIndex.Count)). Isliye Excel ke folders copy nahi ho pa rahe.
+
+Kya kare:
+1. Run_Copy_Folders.bat pe RIGHT-CLICK kare -> "Run as administrator" choose kare.
+2. Is folder me se FolderIndex.dat file DELETE kare (taaki naya scan ho).
+3. Dubara Run_Copy_Folders.bat (as Administrator) chalaye. Ab drive scan sahi se hoga aur copy ho jayegi.
+"@
+    Write-Log "WARNING: Index me sirf $($FolderIndex.Count) names - copy nahi ho payegi. Run as Administrator + FolderIndex.dat delete + dubara run kare."
+    Write-Host "" ; Write-Host $warnMsg -ForegroundColor Yellow ; Write-Host ""
+    try { [System.IO.File]::WriteAllText($warnFile, $warnMsg) } catch {}
 }
 
 if (-not (Test-Path $DestOV)) { New-Item -ItemType Directory -Path $DestOV -Force | Out-Null }
