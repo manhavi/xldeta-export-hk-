@@ -1,5 +1,5 @@
 # CopyFoldersFromExcel.ps1
-# Reads folder names from OV.xlsx and Round Shap.xlsx (Column A), finds on all drives, copies to HK HUB\OV and HK HUB\Round shape.
+# Reads folder names from OV.xlsx and Round Shap.xlsx (Column A), finds on all drives, copies to HK HUB\OV 1 and HK HUB\Round shap 1.
 # Uses only Windows built-in: PowerShell + Robocopy. No extra install.
 # Compatible with Windows 7, 8, 10, 11 (PowerShell 2.0+). v1.1
 
@@ -10,8 +10,8 @@ $BaseFolder = $ScriptRoot
 
 $OVExcel = Join-Path $BaseFolder "OV.xlsx"
 $RoundShapeExcel = Join-Path $BaseFolder "Round Shap.xlsx"
-$DestOV = Join-Path $BaseFolder "OV"
-$DestRoundShape = Join-Path $BaseFolder "Round shape"
+$DestOV = Join-Path $BaseFolder "OV 1"
+$DestRoundShape = Join-Path $BaseFolder "Round shap 1"
 $IndexFile = Join-Path $BaseFolder "FolderIndex.dat"
 $LogFolder = Join-Path $BaseFolder "CopyLogs"
 $NotFoundOV = Join-Path $LogFolder "Folders_Not_Found_OV.txt"
@@ -21,7 +21,25 @@ $CopyFailedRound = Join-Path $LogFolder "Copy_Failed_RoundShape.txt"
 $VerifyLog = Join-Path $LogFolder "Verification_Report.txt"
 $ProgressLog = Join-Path $LogFolder "Progress_Log.txt"
 
+# Create log folder immediately so errors can be written
+if (-not (Test-Path $LogFolder)) { New-Item -ItemType Directory -Path $LogFolder -Force | Out-Null }
+
+# ---- Startup checks (so user sees clear error if something is wrong) ----
+$missing = @()
+if (-not (Test-Path $OVExcel)) { $missing += "OV.xlsx" }
+if (-not (Test-Path $RoundShapeExcel)) { $missing += "Round Shap.xlsx" }
+if ($missing.Count -gt 0) {
+    $msg = "ERROR: Ye file(s) is folder me nahi mili: " + ($missing -join ", ") + ". Inhe isi folder me rakhe (jahan CopyFoldersFromExcel.ps1 hai)."
+    Write-Host $msg -ForegroundColor Red
+    try { Add-Content -Path $ProgressLog -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $msg" -ErrorAction SilentlyContinue } catch {}
+    exit 1
+}
+# If Excel files are open, script will fail when reading - close Excel and run again
 Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+if (-not ([System.AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq "System.IO.Compression.FileSystem" })) {
+    Write-Host "ERROR: Is Windows me System.IO.Compression.FileSystem load nahi ho paya. Windows 7+ / .NET 4.5+ check kare." -ForegroundColor Red
+    exit 1
+}
 
 function Write-Log {
     param([string]$Msg)
@@ -238,6 +256,7 @@ function Invoke-Verification {
 # Main
 if (-not (Test-Path $LogFolder)) { New-Item -ItemType Directory -Path $LogFolder -Force | Out-Null }
 
+try {
 Write-Log "Start. Base folder: $BaseFolder"
 
 $ovNames = Read-FolderNamesFromExcel -ExcelPath $OVExcel -Label "OV"
@@ -327,3 +346,10 @@ if ($verifyFailCount -eq 0 -and $copyFailedOVList.Count -eq 0 -and $copyFailedRo
 }
 Write-Log $summary
 Write-Host "`nLogs in CopyLogs: Not found, Copy failed (if any), Verification_Report.txt"
+} catch {
+    $errMsg = "SCRIPT ERROR: " + $_.Exception.Message
+    Write-Host "`n$errMsg" -ForegroundColor Red
+    Write-Host "Agar OV.xlsx ya Round Shap.xlsx Excel me open hai to band karke dubara run kare." -ForegroundColor Yellow
+    try { Add-Content -Path $ProgressLog -Value $errMsg -ErrorAction SilentlyContinue } catch {}
+    exit 1
+}
